@@ -76,6 +76,16 @@ describe('GET /api/cron/fetch-daily/batch-scoring', () => {
     expect(body.batch).toBe('scoring')
   })
 
+  it('fails when nothing was scored', async () => {
+    vi.mocked(runScoringPipeline).mockResolvedValue({
+      scored: 0,
+      errors: ['No data points found for today'],
+    })
+    const res = await GET(new Request('http://localhost/api/cron/fetch-daily/batch-scoring') as any)
+    expect(res.status).toBe(500)
+    expect((await res.json()).success).toBe(false)
+  })
+
   it('returns error response when runScoringPipeline throws', async () => {
     vi.mocked(runScoringPipeline).mockRejectedValue(new Error('Pipeline exploded'))
     const res = await GET(new Request('http://localhost/api/cron/fetch-daily/batch-scoring') as any)

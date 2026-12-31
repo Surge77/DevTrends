@@ -1,7 +1,11 @@
 import type { Technology, FetcherResult } from '@/types'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 const LIBRARIESIO_BASE = 'https://libraries.io/api'
-const TODAY = new Date().toISOString().split('T')[0]
+// Read per call: a warm server can live past midnight.
+function getToday(): string {
+  return new Date().toISOString().split('T')[0]
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -116,7 +120,7 @@ export async function fetchLibrariesIOData(
 
     try {
       const url = `${LIBRARIESIO_BASE}/${platform}/${encodeURIComponent(packageName)}?api_key=${apiKey}`
-      const res = await fetch(url)
+      const res = await fetchWithTimeout(url)
 
       if (res.status === 404) {
         // Package not found on this platform — skip silently
@@ -126,7 +130,7 @@ export async function fetchLibrariesIOData(
       if (res.status === 429) {
         // Rate limited — wait 10s and retry once
         await sleep(10_000)
-        const retryRes = await fetch(url)
+        const retryRes = await fetchWithTimeout(url)
         if (!retryRes.ok) {
           errors.push(`${tech.name}: rate limited, retry failed ${retryRes.status}`)
           continue
@@ -167,7 +171,7 @@ function processResponse(
       metric: 'dependents_count',
       value: data.dependents_count,
       metadata: {},
-      measured_at: TODAY,
+      measured_at: getToday(),
     })
   }
 
@@ -178,7 +182,7 @@ function processResponse(
       metric: 'dependent_repos_count',
       value: data.dependent_repos_count,
       metadata: {},
-      measured_at: TODAY,
+      measured_at: getToday(),
     })
   }
 
@@ -189,7 +193,7 @@ function processResponse(
       metric: 'sourcerank',
       value: data.rank,
       metadata: {},
-      measured_at: TODAY,
+      measured_at: getToday(),
     })
   }
 

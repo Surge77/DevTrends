@@ -1,4 +1,5 @@
 import type { Technology, FetcherResult, DataPoint } from '@/types'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 const SO_API_BASE = 'https://api.stackexchange.com/2.3'
 const DELAY_MS = 100 // Polite delay between requests
@@ -82,7 +83,7 @@ async function fetchTagInfo(
 ): Promise<SOTagInfo | null> {
   const url = `${SO_API_BASE}/tags/${encodedTag}/info?site=stackoverflow&key=${apiKey}`
 
-  const response = await fetch(url)
+  const response = await fetchWithTimeout(url)
 
   if (!response.ok) {
     throw new Error(`SO API error ${response.status}`)
@@ -107,7 +108,7 @@ async function fetchRecentQuestions(
 ): Promise<number> {
   const url = `${SO_API_BASE}/search/advanced?tagged=${encodedTag}&site=stackoverflow&sort=creation&order=desc&fromdate=${fromDate}&key=${apiKey}&filter=total`
 
-  const response = await fetch(url)
+  const response = await fetchWithTimeout(url)
 
   if (!response.ok) {
     throw new Error(`SO API error ${response.status}`)

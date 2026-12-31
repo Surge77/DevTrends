@@ -5,9 +5,10 @@ import {
   resolveCronShardConfig,
   selectItemsForCronShard,
 } from '@/lib/cron/orchestrator'
+import { getBatchOutcome } from '@/lib/cron/source-health'
 import type { Technology } from '@/types'
 
-export const maxDuration = 60
+export const maxDuration = 300
 
 /**
  * Batch 4a: GitHub Stats (active contributors, commit velocity, closed issues)
@@ -49,6 +50,7 @@ export async function GET(request: Request) {
 
     const result = await fetchGitHubStats(shardTechnologies)
     const allErrors = result.errors.map((e) => `[github-stats] ${e}`)
+    const outcome = getBatchOutcome([{ name: 'github-stats', result }])
 
     if (result.dataPoints.length > 0) {
       const BATCH_SIZE = 500
@@ -80,7 +82,7 @@ export async function GET(request: Request) {
       source: shard.shardCount > 1
         ? `daily_batch_4a_shard_${shard.shardIndex + 1}`
         : 'daily_batch_4a',
-      status: allErrors.length === 0 ? 'success' : 'partial',
+      status: outcome.logStatus,
       technologies_processed: shardTechnologies.length,
       data_points_created: result.dataPoints.length,
       error_message: allErrors.length > 0 ? allErrors.join('; ') : null,
@@ -90,13 +92,14 @@ export async function GET(request: Request) {
     })
 
     return Response.json({
-      success: true,
+      success: outcome.error === null,
+      error: outcome.error,
       batch: '4a',
       shard,
       duration: `${duration}ms`,
       dataPointsCreated: result.dataPoints.length,
       errors: allErrors,
-    })
+    }, { status: outcome.httpStatus })
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error)
     console.error('[Batch 4a] Error:', errorMsg)

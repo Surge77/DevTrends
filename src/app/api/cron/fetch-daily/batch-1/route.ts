@@ -7,9 +7,10 @@ import {
   resolveCronShardConfig,
   selectItemsForCronShard,
 } from '@/lib/cron/orchestrator'
+import { getBatchOutcome } from '@/lib/cron/source-health'
 import type { Technology, FetcherResult } from '@/types'
 
-export const maxDuration = 60
+export const maxDuration = 300
 
 /**
  * Batch 1: GitHub + Hacker News + Stack Overflow
@@ -96,12 +97,13 @@ export async function GET(request: Request) {
       }
     }
 
+    const outcome = getBatchOutcome(results.map((result, i) => ({ name: fetcherNames[i], result })))
     const duration = Date.now() - startTime
     await supabase.from('fetch_logs').insert({
       source: shard.shardCount > 1
         ? `daily_batch_1_shard_${shard.shardIndex + 1}`
         : 'daily_batch_1',
-      status: allErrors.length === 0 ? 'success' : 'partial',
+      status: outcome.logStatus,
       technologies_processed: shardTechnologies.length,
       data_points_created: allDataPoints.length,
       error_message: allErrors.length > 0 ? allErrors.join('; ') : null,
@@ -111,7 +113,8 @@ export async function GET(request: Request) {
     })
 
     return Response.json({
-      success: true,
+      success: outcome.error === null,
+      error: outcome.error,
       batch: 1,
       shard,
       duration: `${duration}ms`,
@@ -122,7 +125,7 @@ export async function GET(request: Request) {
         dataPoints: r.dataPoints.length,
         errors: r.errors.length,
       })),
-    })
+    }, { status: outcome.httpStatus })
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error)
     console.error('[Batch 1] Error:', errorMsg)

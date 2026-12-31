@@ -1,4 +1,5 @@
 import type { Technology, FetcherResult, DataPoint, YouTubeTopVideo } from '@/types'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 const YT_API_BASE = 'https://www.googleapis.com/youtube/v3'
 const DELAY_MS = 200
@@ -299,7 +300,7 @@ async function searchVideos(
     key: apiKey,
   })
 
-  const res = await fetch(`${YT_API_BASE}/search?${params}`)
+  const res = await fetchWithTimeout(`${YT_API_BASE}/search?${params}`)
   const data: YTSearchResponse = await res.json()
 
   if (!res.ok) {
@@ -319,7 +320,7 @@ async function getVideoStats(videoIds: string[], apiKey: string): Promise<YTVide
     key: apiKey,
   })
 
-  const res = await fetch(`${YT_API_BASE}/videos?${params}`)
+  const res = await fetchWithTimeout(`${YT_API_BASE}/videos?${params}`)
   const data: YTVideosResponse = await res.json()
 
   if (!res.ok) {

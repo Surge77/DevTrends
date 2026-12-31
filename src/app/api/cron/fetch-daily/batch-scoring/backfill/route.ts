@@ -2,7 +2,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { isAuthorizedCronRequest } from '@/lib/cron/orchestrator'
 import { runScoringPipeline } from '@/lib/scoring/pipeline'
 
-export const maxDuration = 60
+export const maxDuration = 300
 
 function parseDate(value: string | null): Date | null {
   if (!value) return null

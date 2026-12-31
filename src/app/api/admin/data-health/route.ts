@@ -66,13 +66,13 @@ export async function GET(request: Request) {
     // Fetch log summary by batch
     const { data: fetchLogs } = await supabase
       .from('fetch_logs')
-      .select('batch, status, started_at, data_points_created')
+      .select('source, status, started_at, data_points_created')
       .order('started_at', { ascending: false })
       .limit(50)
 
     const batchHealth: Record<string, { lastRun: string | null; status: string; dataPoints: number }> = {}
     for (const log of fetchLogs ?? []) {
-      const batch = String(log.batch ?? 'unknown')
+      const batch = String(log.source ?? 'unknown')
       if (!batchHealth[batch]) {
         batchHealth[batch] = {
           lastRun:    log.started_at as string ?? null,

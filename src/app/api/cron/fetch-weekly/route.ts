@@ -1,9 +1,10 @@
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { fetchJobsData } from '@/lib/api/jobs'
 import { isAuthorizedCronRequest } from '@/lib/cron/orchestrator'
+import { getBatchOutcome } from '@/lib/cron/source-health'
 import type { Technology, FetcherResult } from '@/types'
 
-export const maxDuration = 60 // Maximum duration in seconds (Vercel hobby plan limit)
+export const maxDuration = 300
 
 /**
  * Weekly cron job: Fetch data from weekly sources (jobs, news)
@@ -84,10 +85,11 @@ export async function GET(request: Request) {
     }
 
     // Step 5: Log to fetch_logs
+    const outcome = getBatchOutcome([{ name: 'jobs', result: jobsResult }])
     const duration = Date.now() - startTime
     const { error: logError } = await supabase.from('fetch_logs').insert({
       source: 'weekly_cron',
-      status: allErrors.length === 0 ? 'success' : 'partial',
+      status: outcome.logStatus,
       technologies_processed: technologies.length,
       data_points_created: allDataPoints.length,
       error_message: allErrors.length > 0 ? allErrors.join('; ') : null,
@@ -101,7 +103,8 @@ export async function GET(request: Request) {
     }
 
     return Response.json({
-      success: true,
+      success: outcome.error === null,
+      error: outcome.error,
       duration: `${duration}ms`,
       technologiesProcessed: technologies.length,
       dataPointsCreated: allDataPoints.length,
@@ -111,7 +114,7 @@ export async function GET(request: Request) {
         dataPoints: r.dataPoints.length,
         errors: r.errors.length,
       })),
-    })
+    }, { status: outcome.httpStatus })
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error)
     console.error('[Weekly Cron] Error:', errorMsg)

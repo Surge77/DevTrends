@@ -1,5 +1,6 @@
 import type { Technology } from '@/types'
 import { getTechnologySearchTerms } from '@/lib/jobs/taxonomy'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 const SERPAPI_BASE = 'https://serpapi.com/search.json'
 
@@ -73,7 +74,7 @@ export async function fetchGoogleTrendsSignal(term: string): Promise<GoogleTrend
   url.searchParams.set('geo', 'US')
   url.searchParams.set('api_key', apiKey)
 
-  const response = await fetch(url.toString())
+  const response = await fetchWithTimeout(url.toString())
   if (!response.ok) {
     throw new Error(`SerpApi Google Trends error ${response.status}`)
   }
@@ -135,7 +136,7 @@ export async function fetchGoogleJobsConfirmation(query: string): Promise<Google
   url.searchParams.set('hl', 'en')
   url.searchParams.set('api_key', apiKey)
 
-  const response = await fetch(url.toString())
+  const response = await fetchWithTimeout(url.toString())
   if (!response.ok) {
     throw new Error(`SerpApi Google Jobs error ${response.status}`)
   }

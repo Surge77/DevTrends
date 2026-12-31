@@ -1,4 +1,5 @@
 import type { Technology, FetcherResult, DataPoint } from '@/types'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 /**
  * Fetch package download metrics for npm, PyPI, and crates.io
@@ -84,7 +85,7 @@ export async function fetchPackageDownloads(
 async function fetchNpmDownloads(packageName: string): Promise<number | null> {
   const url = `https://api.npmjs.org/downloads/point/last-week/${packageName}`
 
-  const response = await fetch(url)
+  const response = await fetchWithTimeout(url)
 
   if (!response.ok) {
     if (response.status === 404) {
@@ -105,7 +106,7 @@ async function fetchNpmDownloads(packageName: string): Promise<number | null> {
 async function fetchPyPiDownloads(packageName: string): Promise<number | null> {
   const url = `https://pypistats.org/api/packages/${packageName}/recent`
 
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: {
       Accept: 'application/json',
     },
@@ -131,7 +132,7 @@ async function fetchPyPiDownloads(packageName: string): Promise<number | null> {
 async function fetchCratesDownloads(crateName: string): Promise<number | null> {
   const url = `https://crates.io/api/v1/crates/${crateName}`
 
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: {
       'User-Agent': 'DevTrends/1.0 (https://www.devtrends.pro)',
     },

@@ -1,11 +1,12 @@
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { fetchYouTubeData } from '@/lib/api/youtube'
 import { isAuthorizedCronRequest } from '@/lib/cron/orchestrator'
+import { getBatchOutcome } from '@/lib/cron/source-health'
 import type { Technology, DataPoint } from '@/types'
 
 type DataPointInsert = Omit<DataPoint, 'id' | 'created_at'>
 
-export const maxDuration = 60
+export const maxDuration = 300
 
 /**
  * Batch 6: YouTube Data API v3
@@ -45,7 +46,9 @@ export async function GET(request: Request) {
         const batch = result.dataPoints.slice(i, i + BATCH_SIZE)
         const { error: insertError } = await supabase
           .from('data_points')
-          .insert(batch as DataPointInsert[])
+          .upsert(batch as DataPointInsert[], {
+            onConflict: 'technology_id,source,metric,measured_at',
+          })
 
         if (insertError) {
           console.error('[Batch 6 YouTube] Insert error:', insertError.message)
@@ -54,13 +57,11 @@ export async function GET(request: Request) {
     }
 
     const duration = Date.now() - startTime
-    const status = result.errors.length === 0
-      ? 'success'
-      : result.dataPoints.length > 0 ? 'partial' : 'failed'
+    const outcome = getBatchOutcome([{ name: 'youtube', result }])
 
     await supabase.from('fetch_logs').insert({
       source: 'youtube',
-      status,
+      status: outcome.logStatus,
       technologies_processed: technologies.length,
       data_points_created: result.dataPoints.length,
       error_message: result.errors.length > 0 ? result.errors.slice(0, 3).join('; ') : null,
@@ -70,12 +71,13 @@ export async function GET(request: Request) {
     })
 
     return Response.json({
-      success: true,
+      success: outcome.error === null,
+      error: outcome.error,
       source: 'youtube',
       dataPoints: result.dataPoints.length,
       errors: result.errors,
       duration: `${duration}ms`,
-    })
+    }, { status: outcome.httpStatus })
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error)
     console.error('[Batch 6 YouTube] Error:', errorMsg)

@@ -8,7 +8,10 @@ import {
   runCronStepWithRetry,
 } from '@/lib/cron/orchestrator'
 
-export const maxDuration = 60
+export const maxDuration = 300
+
+/** Leaves time to write the log before the function is stopped. */
+const FAN_OUT_BUDGET_MS = 280_000
 
 const NON_BLOCKING_WEEKLY_STEPS = new Set(['jobs-intelligence'])
 
@@ -19,7 +22,7 @@ const NON_BLOCKING_WEEKLY_STEPS = new Set(['jobs-intelligence'])
  * Fan-out:
  *   - /api/cron/fetch-weekly
  *   - /api/ai/digest/generate
- *   - /api/cron/cleanup (first Monday of month only)
+ *   - /api/cron/cleanup (first Monday of month, only with CRON_CLEANUP_ENABLED=true)
  */
 export async function GET(request: Request) {
   const startTime = Date.now()
@@ -48,32 +51,39 @@ export async function GET(request: Request) {
       'Content-Type': 'application/json',
     })
 
+    const deadline = startTime + FAN_OUT_BUDGET_MS
+
     const [weeklyResult, jobsIntelligenceResult, digestResult] = await Promise.all([
       runCronStepWithRetry({
         name: 'fetch-weekly',
         url: `${baseUrl}/api/cron/fetch-weekly`,
         init: { headers: internalHeaders },
+        deadline,
       }),
       runCronStepWithRetry({
         name: 'jobs-intelligence',
         url: `${baseUrl}/api/cron/fetch-weekly/jobs-intelligence`,
         init: { headers: internalHeaders },
+        deadline,
       }),
       runCronStepWithRetry({
         name: 'digest-generate',
         url: `${baseUrl}/api/ai/digest/generate`,
         init: { method: 'POST', headers: digestHeaders },
+        deadline,
       }),
     ])
 
     const stepResults = [weeklyResult, jobsIntelligenceResult, digestResult]
 
-    const dayOfMonth = new Date().getDate()
-    if (dayOfMonth <= 7) {
+    // Cleanup deletes raw data for good, so it only runs when switched on.
+    const isFirstMonday = new Date(startTime).getUTCDate() <= 7
+    if (isFirstMonday && process.env.CRON_CLEANUP_ENABLED === 'true') {
       const cleanupResult = await runCronStepWithRetry({
         name: 'cleanup',
         url: `${baseUrl}/api/cron/cleanup`,
         init: { headers: internalHeaders },
+        deadline,
       })
       stepResults.push(cleanupResult)
     }

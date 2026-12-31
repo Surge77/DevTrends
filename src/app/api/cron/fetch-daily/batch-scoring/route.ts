@@ -2,7 +2,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { isAuthorizedCronRequest } from '@/lib/cron/orchestrator'
 import { runScoringPipeline } from '@/lib/scoring/pipeline'
 
-export const maxDuration = 60
+export const maxDuration = 300
 
 /**
  * Batch Scoring: Runs after data fetcher batches complete.
@@ -45,7 +45,7 @@ export async function GET(request: Request) {
 
     await supabase.from('fetch_logs').insert({
       source: 'daily_scoring',
-      status: errors.length === 0 ? 'success' : 'partial',
+      status: scored === 0 ? 'failed' : errors.length === 0 ? 'success' : 'partial',
       technologies_processed: scored,
       data_points_created: scored,
       error_message: errors.length > 0 ? errors.join('; ') : null,
@@ -54,8 +54,9 @@ export async function GET(request: Request) {
       completed_at: new Date().toISOString(),
     })
 
+    // Nothing scored means the site still shows the previous scores.
     return Response.json({
-      success: true,
+      success: scored > 0,
       batch: 'scoring',
       date: today,
       scored,
@@ -67,7 +68,7 @@ export async function GET(request: Request) {
         blockchain_rows: blockchainRows.length,
         blockchain_rows_with_onchain: blockchainWithOnchain,
       },
-    })
+    }, { status: scored > 0 ? 200 : 500 })
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error)
     console.error('[Batch Scoring] Error:', errorMsg)

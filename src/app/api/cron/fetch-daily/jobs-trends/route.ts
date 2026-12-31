@@ -4,7 +4,7 @@ import { rebuildJobsIntelligenceRollups } from '@/lib/jobs/intelligence'
 import { isAuthorizedCronRequest } from '@/lib/cron/orchestrator'
 import type { Technology } from '@/types'
 
-export const maxDuration = 60
+export const maxDuration = 300
 
 export async function GET(request: Request) {
   if (process.env.VERCEL_ENV === 'production' && !isAuthorizedCronRequest(request, process.env)) {

@@ -2,7 +2,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { isAuthorizedCronRequest } from '@/lib/cron/orchestrator'
 import { fetchLanguageStats, computePopularityIndex, TRACKED_LANGUAGES, LanguageStats } from '@/lib/api/language-stats'
 
-export const maxDuration = 60
+export const maxDuration = 300
 
 /**
  * Daily language rankings cron.

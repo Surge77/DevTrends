@@ -1,4 +1,5 @@
 import type { Technology, FetcherResult, DataPoint } from '@/types'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 const GITHUB_API_BASE = 'https://api.github.com'
 const DELAY_MS = 100 // Polite delay between requests
@@ -95,7 +96,7 @@ async function fetchRepoData(
 ): Promise<GitHubRepoResponse | null> {
   const url = `${GITHUB_API_BASE}/repos/${repo}`
 
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github+json',
