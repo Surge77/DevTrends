@@ -3,6 +3,7 @@
  * Rate: no documented limit, be polite (max 20 req/s).
  * Docs: https://defillama.com/docs/api
  */
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 const BASE = 'https://api.llama.fi'
 
@@ -33,7 +34,7 @@ export interface ChainHistory {
 
 /** Top chains by TVL, with 1d/7d change computed from historical data */
 export async function fetchChainTVLs(): Promise<ChainTVL[]> {
-  const res = await fetch(`${BASE}/v2/chains`, { next: { revalidate: 3600 } })
+  const res = await fetchWithTimeout(`${BASE}/v2/chains`, { next: { revalidate: 3600 } })
   if (!res.ok) throw new Error(`DeFiLlama /v2/chains failed: ${res.status}`)
   const data = await res.json()
 
@@ -44,7 +45,7 @@ export async function fetchChainTVLs(): Promise<ChainTVL[]> {
   // Fetch last 8 days of history for each chain to compute 1d/7d changes
   const histories = await Promise.all(
     top20.map((chain) =>
-      fetch(`${BASE}/v2/historicalChainTvl/${encodeURIComponent(chain.name)}`, {
+      fetchWithTimeout(`${BASE}/v2/historicalChainTvl/${encodeURIComponent(chain.name)}`, {
         next: { revalidate: 3600 },
       })
         .then((r) => r.ok ? r.json() as Promise<Array<{ date: number; tvl: number }>> : [])
@@ -74,7 +75,7 @@ export async function fetchChainTVLs(): Promise<ChainTVL[]> {
 
 /** All protocols, filtered to top 100 by TVL */
 export async function fetchTopProtocols(): Promise<Protocol[]> {
-  const res = await fetch(`${BASE}/protocols`, { next: { revalidate: 3600 } })
+  const res = await fetchWithTimeout(`${BASE}/protocols`, { next: { revalidate: 3600 } })
   if (!res.ok) throw new Error(`DeFiLlama /protocols failed: ${res.status}`)
   const data = await res.json()
   return (data as Protocol[])
@@ -84,7 +85,7 @@ export async function fetchTopProtocols(): Promise<Protocol[]> {
 
 /** Historical TVL for a single chain (e.g. 'ethereum') */
 export async function fetchChainHistory(chain: string): Promise<ChainHistory[]> {
-  const res = await fetch(`${BASE}/v2/historicalChainTvl/${chain}`, {
+  const res = await fetchWithTimeout(`${BASE}/v2/historicalChainTvl/${chain}`, {
     next: { revalidate: 3600 },
   })
   if (!res.ok) throw new Error(`DeFiLlama chain history failed: ${res.status}`)

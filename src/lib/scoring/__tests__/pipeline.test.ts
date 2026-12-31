@@ -52,6 +52,7 @@ function makeChain(data: unknown) {
     neq: () => self,
     order: () => self,
     limit: () => self,
+    range: () => self,
     gte: () => self,
     lte: () => self,
     lt: () => self,

@@ -27,16 +27,23 @@ describe('cron orchestrator helpers', () => {
     ).toEqual({ 'x-internal-cron': 'abc123' })
   })
 
-  it('prefers the incoming request origin for cron fan-out', () => {
-    const request = new Request('https://devtrends.pro/api/cron/fetch-daily')
+  it('uses the public domain in production, not the protected deployment url', () => {
+    const request = new Request('https://devtrends-abc123.vercel.app/api/cron/fetch-daily')
+    const env = { VERCEL_ENV: 'production', VERCEL_URL: 'devtrends-abc123.vercel.app' }
+
+    expect(resolveCronBaseUrl(request, env)).toBe('https://www.devtrends.pro')
+  })
+
+  it('uses the request origin outside production', () => {
+    const request = new Request('http://localhost:3000/api/cron/fetch-daily')
 
     expect(
       resolveCronBaseUrl(request, {
-        VERCEL_ENV: 'production',
+        VERCEL_ENV: 'development',
         VERCEL_URL: 'generated-preview-url.vercel.app',
         NEXT_PUBLIC_APP_URL: 'https://fallback.example.com',
       })
-    ).toBe('https://devtrends.pro')
+    ).toBe('http://localhost:3000')
   })
 
   it('falls back to env urls when request origin is unavailable', () => {

@@ -6,6 +6,7 @@ import {
   inferRoleFromText,
   slugifyText,
 } from '@/lib/jobs/taxonomy'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 const HASDATA_BASE = 'https://api.hasdata.com/scrape'
 
@@ -205,7 +206,7 @@ export async function fetchHasDataIndeedListings(
   if (options.page != null) url.searchParams.set('start', String(options.page * 10))
   if (options.limit != null) url.searchParams.set('limit', String(options.limit))
 
-  const response = await fetch(url.toString(), {
+  const response = await fetchWithTimeout(url.toString(), {
     headers: {
       'x-api-key': apiKey,
       Accept: 'application/json',
@@ -273,7 +274,7 @@ interface RemotiveJobResponse {
 export async function fetchRemotiveFallbackListings(
   technologies: Technology[]
 ): Promise<NormalizedJobListing[]> {
-  const response = await fetch('https://remotive.com/api/remote-jobs?category=software-dev&limit=250')
+  const response = await fetchWithTimeout('https://remotive.com/api/remote-jobs?category=software-dev&limit=250')
   if (!response.ok) {
     throw new Error(`Remotive API error ${response.status}`)
   }

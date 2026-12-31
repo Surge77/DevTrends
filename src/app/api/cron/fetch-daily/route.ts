@@ -2,19 +2,24 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import {
   buildShardedCronStepUrls,
   buildInternalCronHeaders,
+  getCronStepName,
   hasCronSecretConfigError,
   isAuthorizedScheduledRequest,
   resolveCronBaseUrl,
   runCronStepWithRetry,
 } from '@/lib/cron/orchestrator'
 
-export const maxDuration = 60
+export const maxDuration = 300
+
+/** Leaves time to write the log before the function is stopped. */
+const FAN_OUT_BUDGET_MS = 280_000
 
 /**
  * Daily cron orchestrator:
  * 1. Validates scheduler/auth configuration
  * 2. Runs all fetcher batches with retry
- * 3. Returns step-level status for observability
+ * 3. Checks that today's data points were saved
+ * 4. Returns step-level status for observability
  *
  * Schedule: Every day at 2:00 AM UTC (configured in vercel.json)
  *
@@ -61,33 +66,44 @@ export async function GET(request: Request) {
     const headers = buildInternalCronHeaders(process.env)
 
     const fetchResults = await Promise.all(
-      fetcherBatches.map((url, i) =>
+      fetcherBatches.map((url) =>
         runCronStepWithRetry({
-          name: `fetcher-${i + 1}`,
+          name: getCronStepName(url),
           url,
           init: { headers },
           retries: 1,
+          deadline: startTime + FAN_OUT_BUDGET_MS,
         })
       )
     )
 
     const stepResults = fetchResults
     const failedSteps = stepResults.filter((step) => !step.ok)
-    const hasFailures = failedSteps.length > 0
+
+    // The jobs said they ran. Check that today's data really is in the database.
+    const supabase = createSupabaseAdminClient()
+    const today = new Date(startTime).toISOString().split('T')[0]
+    const { count: savedPoints, error: countError } = await supabase
+      .from('data_points')
+      .select('id', { count: 'exact', head: true })
+      .eq('measured_at', today)
+
+    const problems = failedSteps.map((step) => `${step.name}: ${step.error}`)
+    if (countError) {
+      problems.push(`could not check saved data: ${countError.message}`)
+    } else if (!savedPoints) {
+      problems.push(`no data points were saved for ${today}`)
+    }
+    const hasFailures = problems.length > 0
 
     // Log the orchestrator run
-    const supabase = createSupabaseAdminClient()
     const duration = Date.now() - startTime
     await supabase.from('fetch_logs').insert({
       source: 'daily_cron',
       status: hasFailures ? 'failed' : 'success',
       technologies_processed: 0,
-      data_points_created: 0,
-      error_message: hasFailures
-        ? failedSteps
-            .map((step) => `${step.name}: ${step.error ?? `HTTP ${step.status}`}`)
-            .join('; ')
-        : null,
+      data_points_created: savedPoints ?? 0,
+      error_message: hasFailures ? problems.join('; ') : null,
       duration_ms: duration,
       started_at: new Date(startTime).toISOString(),
       completed_at: new Date().toISOString(),
@@ -98,6 +114,7 @@ export async function GET(request: Request) {
         {
           success: false,
           message: 'One or more daily cron steps failed',
+          problems,
           duration: `${duration}ms`,
           stepResults,
           failedSteps,

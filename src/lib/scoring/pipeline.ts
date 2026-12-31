@@ -15,6 +15,12 @@ import { analyzeMomentum, computeLegacyMomentum } from '@/lib/scoring/enhanced-m
 import { computeConfidence } from '@/lib/scoring/confidence'
 import { classifyLifecycle } from '@/lib/analysis/lifecycle'
 import {
+  fetchCarriedJobPoints,
+  fetchDailyDataPoints,
+  fetchScoreHistory,
+  findCoverageProblem,
+} from '@/lib/scoring/score-inputs'
+import {
   computeOnchainScore,
   fetchOnchainSharedContext,
   type OnchainScoreResult,
@@ -93,7 +99,7 @@ export async function runScoringPipeline(
   // Step 1: Fetch all active technologies (with category for adaptive weights)
   const { data: technologies, error: techError } = await supabase
     .from('technologies')
-    .select('id, slug, category, created_at')
+    .select('id, slug, category, created_at, github_repo')
     .eq('is_active', true)
 
   if (techError || !technologies) {
@@ -111,49 +117,26 @@ export async function runScoringPipeline(
   }
 
   // Step 2: Fetch today's data_points for all technologies
-  const { data: dataPoints, error: dpError } = await supabase
-    .from('data_points')
-    .select('technology_id, source, metric, value, measured_at')
-    .eq('measured_at', date)
-    .in('technology_id', techIds)
+  const dataPoints = await fetchDailyDataPoints(supabase, date, techIds).catch((error: Error) => {
+    throw new Error(`Failed to fetch data_points: ${error.message}`)
+  })
 
-  if (dpError) {
-    throw new Error(`Failed to fetch data_points: ${dpError.message}`)
+  if (dataPoints.length === 0) {
+    return { scored: 0, errors: ['No data points found for today'] }
   }
 
-  if (!dataPoints || dataPoints.length === 0) {
-    return { scored: 0, errors: ['No data points found for today'] }
+  const trackedRepoCount = technologies.filter((t) => t.github_repo).length
+  const coverageProblem = findCoverageProblem(dataPoints, trackedRepoCount)
+  if (coverageProblem) {
+    return { scored: 0, errors: [coverageProblem] }
   }
 
   console.log(`[Scoring] Found ${dataPoints.length} data points for ${date}`)
 
-  // Step 2b: Supplement with latest job data from data_points table
-  // Jobs are fetched weekly, so on most days there are no job data_points for today.
-  // We pull latest per source so jobs_score is always computed with known recency.
-  const todayHasJobs = dataPoints.some(
-    (dp) => dp.metric === 'job_postings'
-  )
-  if (!todayHasJobs) {
-    const { data: latestJobPoints } = await supabase
-      .from('data_points')
-      .select('technology_id, source, metric, value, measured_at')
-      .eq('metric', 'job_postings')
-      .in('technology_id', techIds)
-      .order('measured_at', { ascending: false })
-
-    if (latestJobPoints && latestJobPoints.length > 0) {
-      const sourceSeen = new Set<string>()
-      const deduped: typeof latestJobPoints = []
-      for (const dp of latestJobPoints) {
-        const key = `${dp.technology_id}:${dp.source}`
-        if (sourceSeen.has(key)) continue
-        sourceSeen.add(key)
-        deduped.push(dp)
-      }
-      console.log(`[Scoring] Supplemented with ${deduped.length} latest job data points`)
-      dataPoints.push(...deduped)
-    }
-  }
+  // Step 2b: Jobs are fetched weekly, so fill in the latest recent count per source.
+  const carriedJobPoints = await fetchCarriedJobPoints(supabase, date, techIds, dataPoints)
+  console.log(`[Scoring] Supplemented with ${carriedJobPoints.length} latest job data points`)
+  dataPoints.push(...carriedJobPoints)
 
   // Step 3: Group data points by technology
   const techData = new Map<string, TechDataPoints>()
@@ -359,29 +342,17 @@ export async function runScoringPipeline(
   const issueCloseRatePct = percentileRankNormalize(issueCloseRateRawArr)
 
   // Step 5: Fetch historical scores for enhanced momentum (up to 90 days)
-  const date90DaysAgo = new Date(date)
-  date90DaysAgo.setDate(date90DaysAgo.getDate() - 90)
-  const date90Str = date90DaysAgo.toISOString().split('T')[0]
-
-  const { data: historicalScores } = await supabase
-    .from('daily_scores')
-    .select('technology_id, score_date, composite_score')
-    .gte('score_date', date90Str)
-    .lt('score_date', date)
-    .in('technology_id', techIds)
-    .order('score_date', { ascending: true })
+  const historicalScores = await fetchScoreHistory(supabase, date, techIds)
 
   // Group historical scores by technology
   const historyMap = new Map<string, Array<{ date: string; score: number }>>()
-  if (historicalScores) {
-    for (const s of historicalScores) {
-      const techId = s.technology_id as string
-      if (!historyMap.has(techId)) historyMap.set(techId, [])
-      historyMap.get(techId)!.push({
-        date: s.score_date as string,
-        score: Number(s.composite_score),
-      })
-    }
+  for (const s of historicalScores) {
+    const techId = s.technology_id
+    if (!historyMap.has(techId)) historyMap.set(techId, [])
+    historyMap.get(techId)!.push({
+      date: s.score_date,
+      score: Number(s.composite_score),
+    })
   }
 
   // Shared blockchain context fetched once per run to avoid repeated network calls

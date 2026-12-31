@@ -1,5 +1,6 @@
 import type { Technology, FetcherResult, DataPoint } from '@/types'
 import { averageSentiment } from '@/lib/scoring/sentiment'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 const REDDIT_AUTH_URL = 'https://www.reddit.com/api/v1/access_token'
 const REDDIT_API_BASE = 'https://oauth.reddit.com'
@@ -168,7 +169,7 @@ async function getAccessToken(
 
   const credentials = Buffer.from(`${clientId}:${clientSecret}`).toString('base64')
 
-  const response = await fetch(REDDIT_AUTH_URL, {
+  const response = await fetchWithTimeout(REDDIT_AUTH_URL, {
     method: 'POST',
     headers: {
       Authorization: `Basic ${credentials}`,
@@ -201,7 +202,7 @@ async function fetchSubredditPosts(
 ): Promise<RedditPost[] | null> {
   const url = `${REDDIT_API_BASE}/r/${subreddit}/top?t=month&limit=100`
 
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'User-Agent': userAgent,

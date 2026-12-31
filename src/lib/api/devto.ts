@@ -1,4 +1,5 @@
 import type { Technology, FetcherResult, DataPoint } from '@/types'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 const DEVTO_API_BASE = 'https://dev.to/api'
 const DELAY_MS = 400 // 400ms delay between requests (rate limit: 30 req/30s, ~2.5 req/s stays well under)
@@ -115,7 +116,7 @@ async function fetchDevToArticles(tag: string): Promise<DevToArticle[] | null> {
     tag
   )}&top=30&per_page=100`
 
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: {
       // API key is optional for read-only requests, but include if available
       ...(process.env.DEVTO_API_KEY && { 'api-key': process.env.DEVTO_API_KEY }),

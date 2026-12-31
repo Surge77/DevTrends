@@ -1,6 +1,10 @@
 import type { Technology, FetcherResult } from '@/types'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
-const TODAY = new Date().toISOString().split('T')[0]
+// Read per call: a warm server can live past midnight.
+function getToday(): string {
+  return new Date().toISOString().split('T')[0]
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -62,7 +66,7 @@ async function fetchPackagist(
   for (const tech of techs) {
     const pkg = tech.packagist_package!
     try {
-      const res = await fetch(`https://packagist.org/packages/${pkg}.json`)
+      const res = await fetchWithTimeout(`https://packagist.org/packages/${pkg}.json`)
       if (!res.ok) {
         errors.push(`Packagist ${pkg}: ${res.status}`)
         continue
@@ -76,7 +80,7 @@ async function fetchPackagist(
           metric: 'downloads',
           value: monthly,
           metadata: { package: pkg, period: 'monthly' },
-          measured_at: TODAY,
+          measured_at: getToday(),
         })
       }
       await sleep(100)
@@ -101,7 +105,7 @@ async function fetchRubyGems(
   for (const tech of techs) {
     const gem = tech.rubygems_package!
     try {
-      const res = await fetch(`https://rubygems.org/api/v1/gems/${gem}.json`)
+      const res = await fetchWithTimeout(`https://rubygems.org/api/v1/gems/${gem}.json`)
       if (!res.ok) {
         errors.push(`RubyGems ${gem}: ${res.status}`)
         continue
@@ -114,7 +118,7 @@ async function fetchRubyGems(
           metric: 'downloads',
           value: data.downloads,
           metadata: { gem },
-          measured_at: TODAY,
+          measured_at: getToday(),
         })
       }
       await sleep(100)
@@ -144,7 +148,7 @@ async function fetchNuGet(
     const pkg = tech.nuget_package!
     try {
       const url = `https://azuresearch-usnc.nuget.org/query?q=${encodeURIComponent(pkg)}&prerelease=false&take=1`
-      const res = await fetch(url)
+      const res = await fetchWithTimeout(url)
       if (!res.ok) {
         errors.push(`NuGet ${pkg}: ${res.status}`)
         continue
@@ -158,7 +162,7 @@ async function fetchNuGet(
           metric: 'downloads',
           value: totalDownloads,
           metadata: { package: pkg },
-          measured_at: TODAY,
+          measured_at: getToday(),
         })
       }
       await sleep(100)
@@ -189,7 +193,7 @@ async function fetchPubDev(
   for (const tech of techs) {
     const pkg = tech.pubdev_package!
     try {
-      const res = await fetch(`https://pub.dev/api/packages/${encodeURIComponent(pkg)}/score`)
+      const res = await fetchWithTimeout(`https://pub.dev/api/packages/${encodeURIComponent(pkg)}/score`)
       if (!res.ok) {
         errors.push(`pub.dev ${pkg}: ${res.status}`)
         continue
@@ -202,7 +206,7 @@ async function fetchPubDev(
           metric: 'likes',
           value: data.likeCount,
           metadata: { package: pkg },
-          measured_at: TODAY,
+          measured_at: getToday(),
         })
       }
       await sleep(100)

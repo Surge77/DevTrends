@@ -1,3 +1,5 @@
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
+
 const GITHUB_API_BASE = 'https://api.github.com'
 const SO_API_BASE = 'https://api.stackexchange.com/2.3'
 
@@ -80,7 +82,7 @@ export async function fetchLanguageStats(
   let github_repos_count = 0
   if (githubToken) {
     try {
-      const r = await fetch(
+      const r = await fetchWithTimeout(
         `${GITHUB_API_BASE}/search/repositories?q=language:${encodeURIComponent(lang.name)}&per_page=1`,
         {
           headers: {
@@ -103,7 +105,7 @@ export async function fetchLanguageStats(
   let stackoverflow_questions = 0
   if (soKey) {
     try {
-      const r = await fetch(
+      const r = await fetchWithTimeout(
         `${SO_API_BASE}/tags/${lang.soTag}/info?site=stackoverflow&key=${soKey}`
       )
       if (r.ok) {
@@ -119,7 +121,7 @@ export async function fetchLanguageStats(
   let job_listings = 0
   if (adzunaId && adzunaKey) {
     try {
-      const r = await fetch(
+      const r = await fetchWithTimeout(
         `https://api.adzuna.com/v1/api/jobs/us/search/1?app_id=${adzunaId}&app_key=${adzunaKey}&what=${encodeURIComponent(lang.adzunaQuery)}&results_per_page=1&content-type=application/json`
       )
       if (r.ok) {

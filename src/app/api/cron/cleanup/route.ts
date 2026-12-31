@@ -1,7 +1,7 @@
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { isAuthorizedCronRequest } from '@/lib/cron/orchestrator'
 
-export const maxDuration = 60
+export const maxDuration = 300
 
 /**
  * Monthly cleanup cron: enforce data retention policy.

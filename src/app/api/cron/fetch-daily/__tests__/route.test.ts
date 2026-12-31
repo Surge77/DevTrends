@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { runCronStepWithRetry, insertFetchLog } = vi.hoisted(() => ({
+const { runCronStepWithRetry, insertFetchLog, countDataPoints } = vi.hoisted(() => ({
+  countDataPoints: vi.fn(),
   runCronStepWithRetry: vi.fn(),
   insertFetchLog: vi.fn().mockResolvedValue({ error: null }),
 }))
@@ -8,6 +9,10 @@ const { runCronStepWithRetry, insertFetchLog } = vi.hoisted(() => ({
 vi.mock('@/lib/supabase/admin', () => ({
   createSupabaseAdminClient: () => ({
     from: (table: string) => {
+      if (table === 'data_points') {
+        return { select: () => ({ eq: countDataPoints }) }
+      }
+
       if (table !== 'fetch_logs') {
         throw new Error(`Unexpected table: ${table}`)
       }
@@ -27,6 +32,7 @@ vi.mock('@/lib/cron/orchestrator', () => ({
           `${baseUrl}${path}?shardIndex=${shardIndex}&shardCount=${shardCount}`
         )
   ),
+  getCronStepName: vi.fn((url: string) => url),
   buildInternalCronHeaders: vi.fn(() => ({ 'x-internal-cron': 'top-secret' })),
   hasCronSecretConfigError: vi.fn(() => false),
   isAuthorizedScheduledRequest: vi.fn(() => true),
@@ -40,6 +46,18 @@ describe('GET /api/cron/fetch-daily', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     insertFetchLog.mockResolvedValue({ error: null })
+    countDataPoints.mockResolvedValue({ count: 2455, error: null })
+  })
+
+  it('fails when every step says ok but no data was saved', async () => {
+    runCronStepWithRetry.mockResolvedValue({ ok: true, status: 200, attemptCount: 1 })
+    countDataPoints.mockResolvedValue({ count: 0, error: null })
+
+    const response = await GET(new Request('https://devtrends.pro/api/cron/fetch-daily'))
+    const body = await response.json()
+
+    expect(response.status).toBe(500)
+    expect(body.problems[0]).toMatch(/no data points were saved/)
   })
 
   it('fans out fetch batches without running scoring inline', async () => {

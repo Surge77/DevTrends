@@ -1,5 +1,6 @@
 import type { Technology, FetcherResult, DataPoint } from '@/types'
 import { averageSentiment } from '@/lib/scoring/sentiment'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 const HN_ALGOLIA_API = 'https://hn.algolia.com/api/v1'
 
@@ -153,7 +154,7 @@ async function searchHackerNews(
     query
   )}&tags=story&numericFilters=created_at_i>${createdAfter}&hitsPerPage=100`
 
-  const response = await fetch(url)
+  const response = await fetchWithTimeout(url)
 
   if (!response.ok) {
     throw new Error(`HN API error ${response.status}`)

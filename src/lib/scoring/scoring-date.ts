@@ -1,10 +1,17 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+/** Past this gap, newer scores without job data beat older complete ones. */
+const MAX_COMPLETE_LAG_DAYS = 14
+/** "7 days ago" must not silently become "8 months ago" after an outage. */
+const MAX_COMPARISON_GAP_DAYS = 14
+
 export function pickCanonicalScoringDate(
   latestDate: string | null,
   latestCompleteDate: string | null
 ): string | null {
-  return latestCompleteDate ?? latestDate
+  if (!latestDate || !latestCompleteDate) return latestCompleteDate ?? latestDate
+  const isRecent = latestCompleteDate >= getTargetDateDaysAgo(latestDate, MAX_COMPLETE_LAG_DAYS)
+  return isRecent ? latestCompleteDate : latestDate
 }
 
 export function getTargetDateDaysAgo(date: string, daysAgo: number): string {
@@ -43,15 +50,14 @@ export async function getLatestCompleteScoreDate(
 export async function getCanonicalScoringDate(
   supabase: SupabaseClient
 ): Promise<{ lastUpdated: string | null; scoringDate: string | null }> {
-  const [lastUpdated, latestComplete] = await Promise.all([
+  const [latest, latestComplete] = await Promise.all([
     getLatestScoreDate(supabase),
     getLatestCompleteScoreDate(supabase),
   ])
 
-  return {
-    lastUpdated,
-    scoringDate: pickCanonicalScoringDate(lastUpdated, latestComplete),
-  }
+  // Report the date of the scores on screen, not of a newer partial run.
+  const scoringDate = pickCanonicalScoringDate(latest, latestComplete)
+  return { lastUpdated: scoringDate, scoringDate }
 }
 
 export async function getNearestDateAtOrBefore(
@@ -63,6 +69,7 @@ export async function getNearestDateAtOrBefore(
     .from('daily_scores')
     .select('score_date')
     .lte('score_date', targetDate)
+    .gte('score_date', getTargetDateDaysAgo(targetDate, MAX_COMPARISON_GAP_DAYS))
     .order('score_date', { ascending: false })
     .limit(1)
 

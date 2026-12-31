@@ -1,4 +1,5 @@
 import type { Technology, FetcherResult, DataPoint } from '@/types'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 const DELAY_MS = 200 // Polite delay between API calls
 
@@ -40,8 +41,8 @@ export async function fetchJobsData(
 
   // ─── Source 3: JSearch (per-technology count query) ───
   const rapidApiKey = process.env.RAPIDAPI_KEY
-  const hasJSearch = !!rapidApiKey
-  if (!hasJSearch) {
+  let canUseJSearch = !!rapidApiKey
+  if (!canUseJSearch) {
     errors.push('JSearch: RAPIDAPI_KEY not configured')
   }
 
@@ -73,22 +74,14 @@ export async function fetchJobsData(
         })
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error)
+        // No data point: a failed call is not "0 jobs".
         errors.push(`Adzuna [${tech.slug}]: ${errorMsg}`)
-        // Still push 0 so the scoring pipeline has a data point
-        dataPoints.push({
-          technology_id: tech.id,
-          source: 'adzuna',
-          metric: 'job_postings',
-          value: 0,
-          metadata: { error: true },
-          measured_at: today,
-        })
       }
       await sleep(DELAY_MS)
     }
 
     // JSearch: direct count query per technology
-    if (hasJSearch) {
+    if (canUseJSearch) {
       try {
         const count = await fetchJSearchCountForTech(tech, rapidApiKey!)
         dataPoints.push({
@@ -102,14 +95,8 @@ export async function fetchJobsData(
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error)
         errors.push(`JSearch [${tech.slug}]: ${errorMsg}`)
-        dataPoints.push({
-          technology_id: tech.id,
-          source: 'jsearch',
-          metric: 'job_postings',
-          value: 0,
-          metadata: { error: true },
-          measured_at: today,
-        })
+        // A refused key fails for every technology, so stop asking.
+        if (/error 40[13]/.test(errorMsg)) canUseJSearch = false
       }
       await sleep(DELAY_MS)
     }
@@ -157,14 +144,9 @@ function getJobSearchTerm(tech: Technology): string {
 
   if (overrides[lower]) return overrides[lower]
 
-  // For most technologies, "name developer" is a good query
-  // Use the longest alias if it's more descriptive
-  const longestAlias = tech.aliases
-    .filter(a => a.length > name.length)
-    .sort((a, b) => b.length - a.length)[0]
-
-  const term = longestAlias ?? name
-  return `${term} developer`
+  // Aliases are worse than the name here: "python3 developer" finds 5 US jobs,
+  // "Python developer" finds more than 15,000.
+  return `${name} developer`
 }
 
 /**
@@ -183,7 +165,7 @@ async function fetchAdzunaCountForTech(
     query
   )}&results_per_page=1&content-type=application/json`
 
-  const response = await fetch(url)
+  const response = await fetchWithTimeout(url)
 
   if (!response.ok) {
     if (response.status === 429) {
@@ -209,7 +191,7 @@ async function fetchJSearchCountForTech(
     query
   )}&num_pages=1`
 
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: {
       'X-RapidAPI-Key': rapidApiKey,
       'X-RapidAPI-Host': 'jsearch.p.rapidapi.com',
@@ -247,7 +229,7 @@ async function fetchJSearchCountForTech(
 async function fetchRemotiveJobs(): Promise<Array<{ title: string; description: string }>> {
   const url = 'https://remotive.com/api/remote-jobs?category=software-dev&limit=250'
 
-  const response = await fetch(url)
+  const response = await fetchWithTimeout(url)
 
   if (!response.ok) {
     throw new Error(`Remotive API error ${response.status}`)

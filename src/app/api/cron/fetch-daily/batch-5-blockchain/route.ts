@@ -4,7 +4,7 @@ import { fetchChainTVLs, fetchTopProtocols } from '@/lib/api/defillama'
 import { toOverviewProtocol } from '@/lib/blockchain/overview'
 import { isAuthorizedCronRequest } from '@/lib/cron/orchestrator'
 
-export const maxDuration = 60
+export const maxDuration = 300
 
 /**
  * Blockchain-specific daily batch.
@@ -12,7 +12,7 @@ export const maxDuration = 60
  * Runs as part of the existing fetch-daily orchestrator.
  * No new Vercel cron slot needed.
  *
- * Auth: x-vercel-cron OR x-internal-cron header
+ * Auth: CRON_SECRET bearer token or x-internal-cron header
  */
 export async function GET(request: Request) {
   if (process.env.VERCEL_ENV === 'production') {
@@ -26,10 +26,15 @@ export async function GET(request: Request) {
 
   try {
     const [chainTVLs, protocols, jobCounts] = await Promise.all([
-      fetchChainTVLs().catch(() => []),
-      fetchTopProtocols().catch(() => []),
+      fetchChainTVLs(),
+      fetchTopProtocols(),
       fetchBlockchainJobCounts().catch(() => new Map<string, number>()),
     ])
+
+    // An empty reply must not replace the last good snapshot.
+    if (chainTVLs.length === 0 || protocols.length === 0) {
+      throw new Error('DeFiLlama returned no chains or protocols')
+    }
 
     // Store chain/protocol data as system_config for the /blockchain page to read
     const chainData = {
@@ -44,9 +49,13 @@ export async function GET(request: Request) {
       fetched_at: new Date().toISOString(),
     }
 
-    await supabase
+    const { error: saveError } = await supabase
       .from('system_config')
-      .upsert({ key: 'blockchain_daily_data', value: JSON.stringify(chainData) })
+      .upsert(
+        { key: 'blockchain_daily_data', value: JSON.stringify(chainData) },
+        { onConflict: 'key' }
+      )
+    if (saveError) throw new Error(`Failed to save blockchain data: ${saveError.message}`)
 
     const duration = Date.now() - startTime
     console.log(

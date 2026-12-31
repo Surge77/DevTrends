@@ -1,7 +1,12 @@
 import type { Technology, FetcherResult } from '@/types'
+import { fetchClosedIssueCounts } from '@/lib/api/github-graphql'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 const GITHUB_BASE = 'https://api.github.com'
-const TODAY = new Date().toISOString().split('T')[0]
+// Read per call: a warm server can live past midnight.
+function getToday(): string {
+  return new Date().toISOString().split('T')[0]
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -17,7 +22,7 @@ async function fetchWithRetry(
   maxRetries = 3
 ): Promise<Response | null> {
   for (let attempt = 0; attempt < maxRetries; attempt++) {
-    const res = await fetch(url, { headers })
+    const res = await fetchWithTimeout(url, { headers })
     if (res.status === 202) {
       await sleep(2000)
       continue
@@ -33,9 +38,9 @@ async function fetchWithRetry(
  * Per repo fetches:
  *   - /stats/contributors  → active_contributors (≥1 commit in last 4 weeks)
  *   - /stats/commit_activity → commit_velocity (avg commits/week over last 4 weeks)
- *   - /search/issues → closed_issues count (for real issueCloseRate)
+ * Plus one GraphQL call per 20 repos → closed_issues count (for real issueCloseRate)
  *
- * Rate: ~3 calls/repo × 100 repos = 300 calls. Well within 5,000/hr limit.
+ * Rate: ~2 calls/repo × 100 repos = 200 calls. Well within 5,000/hr limit.
  */
 export async function fetchGitHubStats(
   technologies: Technology[]
@@ -84,7 +89,7 @@ export async function fetchGitHubStats(
             metric: 'active_contributors',
             value: activeContributors,
             metadata: { repo },
-            measured_at: TODAY,
+            measured_at: getToday(),
           })
         }
       } else if (contribRes) {
@@ -114,7 +119,7 @@ export async function fetchGitHubStats(
             metric: 'commit_velocity',
             value: Math.round(avgCommitsPerWeek * 10) / 10,
             metadata: { repo, weeks_sampled: recent.length },
-            measured_at: TODAY,
+            measured_at: getToday(),
           })
         }
       } else if (commitRes) {
@@ -123,31 +128,32 @@ export async function fetchGitHubStats(
         errors.push(`${repo}: commit_activity still 202 after retries`)
       }
 
-      // 3. Closed issues count (for real issueCloseRate)
-      const closedRes = await fetch(
-        `${GITHUB_BASE}/search/issues?q=repo:${repo}+type:issue+state:closed&per_page=1`,
-        { headers }
-      )
-
-      if (closedRes.ok) {
-        const closedData: { total_count: number } = await closedRes.json()
-        dataPoints.push({
-          technology_id: tech.id,
-          source: 'github',
-          metric: 'closed_issues',
-          value: closedData.total_count,
-          metadata: { repo },
-          measured_at: TODAY,
-        })
-      } else {
-        errors.push(`${repo}: closed_issues search ${closedRes.status}`)
-      }
-
       // Small delay between repos to be a good API citizen
       await sleep(200)
     } catch (err) {
       errors.push(`${repo}: ${err instanceof Error ? err.message : String(err)}`)
     }
+  }
+
+  try {
+    const closedIssueCounts = await fetchClosedIssueCounts(
+      techs.map((tech) => tech.github_repo!),
+      token
+    )
+    for (const tech of techs) {
+      const closedIssues = closedIssueCounts.get(tech.github_repo!)
+      if (closedIssues === undefined) continue
+      dataPoints.push({
+        technology_id: tech.id,
+        source: 'github',
+        metric: 'closed_issues',
+        value: closedIssues,
+        metadata: { repo: tech.github_repo },
+        measured_at: getToday(),
+      })
+    }
+  } catch (err) {
+    errors.push(`closed_issues: ${err instanceof Error ? err.message : String(err)}`)
   }
 
   console.log(

@@ -2,11 +2,12 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { fetchLibrariesIOData } from '@/lib/api/librariesio'
 import { fetchNpmsData } from '@/lib/api/npms'
 import { isAuthorizedCronRequest } from '@/lib/cron/orchestrator'
+import { getBatchOutcome } from '@/lib/cron/source-health'
 import type { Technology, DataPoint } from '@/types'
 
 type DataPointInsert = Omit<DataPoint, 'id' | 'created_at'>
 
-export const maxDuration = 60
+export const maxDuration = 300
 
 /**
  * Batch 4b: Libraries.io (adoption signals) + npms.io (quality scores)
@@ -57,7 +58,7 @@ export async function GET(request: Request) {
     if (!librariesIoSkipped) {
       await supabase.from('fetch_logs').insert({
         source: 'librariesio',
-        status: 'success',
+        status: libResult.errors.length > 0 ? 'partial' : 'success',
         technologies_processed: technologies.length,
         data_points_created: libResult.dataPoints.length,
         error_message: libResult.errors.length > 0 ? libResult.errors.join('; ') : null,
@@ -76,6 +77,11 @@ export async function GET(request: Request) {
       dataPoints: npmsResult.dataPoints.length,
       errors: npmsResult.errors.length,
     })
+
+    const outcome = getBatchOutcome([
+      { name: 'librariesio', result: libResult },
+      { name: 'npms', result: npmsResult },
+    ])
 
     // Combine all data points
     const combinedDataPoints = [
@@ -113,7 +119,7 @@ export async function GET(request: Request) {
     const duration = Date.now() - startTime
     await supabase.from('fetch_logs').insert({
       source: 'daily_batch_4b',
-      status: allErrors.length === 0 ? 'success' : 'partial',
+      status: outcome.logStatus,
       technologies_processed: technologies.length,
       data_points_created: combinedDataPoints.length,
       error_message: allErrors.length > 0 ? allErrors.join('; ') : null,
@@ -123,13 +129,14 @@ export async function GET(request: Request) {
     })
 
     return Response.json({
-      success: true,
+      success: outcome.error === null,
+      error: outcome.error,
       batch: '4b',
       duration: `${duration}ms`,
       dataPointsCreated: combinedDataPoints.length,
       errors: allErrors,
       summary,
-    })
+    }, { status: outcome.httpStatus })
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error)
     console.error('[Batch 4b] Error:', errorMsg)

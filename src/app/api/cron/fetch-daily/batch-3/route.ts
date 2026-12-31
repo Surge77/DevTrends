@@ -2,9 +2,10 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { fetchRedditData } from '@/lib/api/reddit'
 import { fetchRSSData } from '@/lib/api/rss'
 import { isAuthorizedCronRequest } from '@/lib/cron/orchestrator'
+import { getBatchOutcome } from '@/lib/cron/source-health'
 import type { Technology, FetcherResult } from '@/types'
 
-export const maxDuration = 60
+export const maxDuration = 300
 
 /**
  * Batch 3: Reddit + RSS feeds
@@ -82,10 +83,11 @@ export async function GET(request: Request) {
       }
     }
 
+    const outcome = getBatchOutcome(results.map((result, i) => ({ name: fetcherNames[i], result })))
     const duration = Date.now() - startTime
     await supabase.from('fetch_logs').insert({
       source: 'daily_batch_3',
-      status: allErrors.length === 0 ? 'success' : 'partial',
+      status: outcome.logStatus,
       technologies_processed: technologies.length,
       data_points_created: allDataPoints.length,
       error_message: allErrors.length > 0 ? allErrors.join('; ') : null,
@@ -95,7 +97,8 @@ export async function GET(request: Request) {
     })
 
     return Response.json({
-      success: true,
+      success: outcome.error === null,
+      error: outcome.error,
       batch: 3,
       duration: `${duration}ms`,
       dataPointsCreated: allDataPoints.length,
@@ -105,7 +108,7 @@ export async function GET(request: Request) {
         dataPoints: r.dataPoints.length,
         errors: r.errors.length,
       })),
-    })
+    }, { status: outcome.httpStatus })
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error)
     console.error('[Batch 3] Error:', errorMsg)

@@ -1,7 +1,11 @@
 import type { Technology, FetcherResult } from '@/types'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 const NPMS_BULK_URL = 'https://api.npms.io/v2/package/mget'
-const TODAY = new Date().toISOString().split('T')[0]
+// Read per call: a warm server can live past midnight.
+function getToday(): string {
+  return new Date().toISOString().split('T')[0]
+}
 
 interface NpmsPackageScore {
   final: number
@@ -57,7 +61,7 @@ export async function fetchNpmsData(
     const chunk = packageNames.slice(i, i + CHUNK_SIZE)
 
     try {
-      const res = await fetch(NPMS_BULK_URL, {
+      const res = await fetchWithTimeout(NPMS_BULK_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(chunk),
@@ -91,7 +95,7 @@ export async function fetchNpmsData(
             metric: 'quality_score',
             value: Math.round(quality * 1000) / 1000,
             metadata: { package: packageName },
-            measured_at: TODAY,
+            measured_at: getToday(),
           },
           {
             technology_id: tech.id,
@@ -99,7 +103,7 @@ export async function fetchNpmsData(
             metric: 'popularity_score',
             value: Math.round(popularity * 1000) / 1000,
             metadata: { package: packageName },
-            measured_at: TODAY,
+            measured_at: getToday(),
           },
           {
             technology_id: tech.id,
@@ -107,7 +111,7 @@ export async function fetchNpmsData(
             metric: 'maintenance_score',
             value: Math.round(maintenance * 1000) / 1000,
             metadata: { package: packageName },
-            measured_at: TODAY,
+            measured_at: getToday(),
           }
         )
       }

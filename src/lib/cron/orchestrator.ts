@@ -1,3 +1,5 @@
+import { SITE_URL } from '@/lib/seo'
+
 type CronEnv = Record<string, string | undefined> & {
   VERCEL_ENV?: string
   CRON_SECRET?: string
@@ -11,7 +13,18 @@ export function hasCronSecretConfigError(env: CronEnv): boolean {
   return env.VERCEL_ENV === 'production' && !env.CRON_SECRET
 }
 
+/**
+ * Where the fan-out sends its calls.
+ *
+ * Production must use the public domain. Vercel calls crons on the deployment's
+ * own *.vercel.app URL, which Deployment Protection puts behind a login page, so
+ * reusing the incoming request's origin would send every job to that page.
+ */
 export function resolveCronBaseUrl(request: Request, env: CronEnv): string {
+  if (env.VERCEL_ENV === 'production') {
+    return (env.NEXT_PUBLIC_APP_URL || SITE_URL).replace(/\/+$/, '')
+  }
+
   try {
     return new URL(request.url).origin
   } catch {
@@ -27,10 +40,11 @@ export function isAuthorizedScheduledRequest(
 ): boolean {
   const expectedBearerToken = getExpectedBearerToken(env)
 
+  // Vercel sends CRON_SECRET as a bearer token. A plain `x-vercel-cron: 1` header
+  // is not proof of anything: any caller can add it.
   return (
-    request.headers.get('x-vercel-cron') === '1' ||
-    (expectedBearerToken !== null &&
-      request.headers.get('authorization') === expectedBearerToken)
+    expectedBearerToken !== null &&
+    request.headers.get('authorization') === expectedBearerToken
   )
 }
 
@@ -118,6 +132,14 @@ export function buildShardedCronStepUrls(
   ))
 }
 
+/** Readable step name for the logs, e.g. `batch-1#3` for the third shard. */
+export function getCronStepName(url: string): string {
+  const { pathname, searchParams } = new URL(url)
+  const job = pathname.split('/').pop() ?? pathname
+  const shardIndex = searchParams.get('shardIndex')
+  return shardIndex === null ? job : `${job}#${Number(shardIndex) + 1}`
+}
+
 export type CronStepResult = {
   name: string
   url: string
@@ -132,45 +154,66 @@ type RunStepOptions = {
   url: string
   init?: RequestInit
   retries?: number
+  /** Epoch ms after which no attempt may still be running. */
+  deadline?: number
+}
+
+const MIN_ATTEMPT_MS = 5_000
+
+/**
+ * Returns what went wrong, or null when the job itself confirmed it ran.
+ * A 200 alone is not proof: a login page also answers 200.
+ */
+async function findStepProblem(response: Response): Promise<string | null> {
+  if (response.status >= 300 && response.status < 400) {
+    const target = response.headers.get('location')?.split('?')[0] ?? 'unknown'
+    return `HTTP ${response.status} redirect to ${target}, the job was not reached`
+  }
+
+  const isJson = response.headers.get('content-type')?.includes('application/json')
+  const body = isJson ? await response.json().catch(() => null) : null
+  const jobError = typeof body?.error === 'string' ? body.error.slice(0, 300) : null
+
+  if (!response.ok) {
+    return jobError ? `HTTP ${response.status} (${jobError})` : `HTTP ${response.status}`
+  }
+  if (body === null) return `HTTP ${response.status}, but the reply was not the job's JSON`
+  if (body.success === false) return jobError ?? 'job reported a failure'
+  return null
 }
 
 export async function runCronStepWithRetry(
   options: RunStepOptions
 ): Promise<CronStepResult> {
-  const { name, url, init, retries = 1 } = options
-  let lastError: unknown = null
+  const { name, url, init, retries = 1, deadline } = options
+  let lastError = 'ran out of time before the first attempt'
   let lastStatus: number | null = null
   let attemptCount = 0
 
   for (let i = 0; i <= retries; i += 1) {
+    const timeLeft = deadline === undefined ? null : deadline - Date.now()
+    if (timeLeft !== null && timeLeft < MIN_ATTEMPT_MS) break
+
     attemptCount += 1
     try {
-      const response = await fetch(url, init)
+      const response = await fetch(url, {
+        ...init,
+        redirect: 'manual',
+        ...(timeLeft === null ? {} : { signal: AbortSignal.timeout(timeLeft) }),
+      })
       lastStatus = response.status
-      if (response.ok) {
-        return {
-          name,
-          url,
-          ok: true,
-          status: response.status,
-          attemptCount,
-        }
+      const problem = await findStepProblem(response)
+      if (problem === null) {
+        return { name, url, ok: true, status: response.status, attemptCount }
       }
-      lastError = `HTTP ${response.status}`
+      lastError = problem
+      // Redirects and 4xx replies will be the same next time.
+      if (response.status >= 300 && response.status < 500) break
     } catch (error) {
-      lastError = error
+      lastStatus = null
+      lastError = error instanceof Error ? error.message : String(error)
     }
   }
 
-  const errorMessage =
-    lastError instanceof Error ? lastError.message : String(lastError)
-
-  return {
-    name,
-    url,
-    ok: false,
-    status: lastStatus,
-    attemptCount,
-    error: errorMessage,
-  }
+  return { name, url, ok: false, status: lastStatus, attemptCount, error: lastError }
 }

@@ -15,6 +15,7 @@ import type {
 import type { NormalizedJobListing } from '@/lib/api/hasdata-jobs'
 import { CANONICAL_ROLES, slugifyText } from '@/lib/jobs/taxonomy'
 import { mergeNormalizedListings } from '@/lib/jobs/openings'
+import { fetchAllRows } from '@/lib/supabase/fetch-all-rows'
 
 type TechLookup = Pick<Technology, 'id' | 'slug' | 'name' | 'color' | 'category'>
 type MarketRow = {
@@ -306,14 +307,30 @@ export async function rebuildJobsIntelligenceRollups(
   supabase: SupabaseClient,
   asOfDate = toIsoDate(new Date())
 ): Promise<{ marketRows: number; roleRows: number; companyRows: number; locationRows: number; skillRows: number }> {
-  const [techLookup, listingsRes, listingTechRes, listingSkillsRes, trendsRes, prevDayRes] = await Promise.all([
+  const [techLookup, listings, listingTechnologies, listingSkills, trendsRes, prevDayRes] = await Promise.all([
     getTechLookup(supabase),
-    supabase
-      .from('job_listings')
-      .select('id, company_name, company_slug, location_country, location_region, location_city, location_text, is_remote, salary_min, salary_max, posted_at, role_slug, role_label')
-      .eq('is_active', true),
-    supabase.from('job_listing_technologies').select('job_listing_id, technology_id'),
-    supabase.from('job_listing_skills').select('job_listing_id, skill_slug, skill_label'),
+    fetchAllRows<ListingRow>((from, to) =>
+      supabase
+        .from('job_listings')
+        .select('id, company_name, company_slug, location_country, location_region, location_city, location_text, is_remote, salary_min, salary_max, posted_at, role_slug, role_label')
+        .eq('is_active', true)
+        .order('id')
+        .range(from, to)
+    ),
+    fetchAllRows<{ job_listing_id: string; technology_id: string }>((from, to) =>
+      supabase
+        .from('job_listing_technologies')
+        .select('job_listing_id, technology_id')
+        .order('id')
+        .range(from, to)
+    ),
+    fetchAllRows<{ job_listing_id: string; skill_slug: string; skill_label: string }>((from, to) =>
+      supabase
+        .from('job_listing_skills')
+        .select('job_listing_id, skill_slug, skill_label')
+        .order('id')
+        .range(from, to)
+    ),
     supabase
       .from('data_points')
       .select('technology_id, metric, value')
@@ -325,16 +342,12 @@ export async function rebuildJobsIntelligenceRollups(
       .eq('date', toIsoDate(new Date(new Date(asOfDate).getTime() - 86400000))),
   ])
 
-  if (listingsRes.error) throw new Error(`Failed to fetch job listings: ${listingsRes.error.message}`)
-  if (listingTechRes.error) throw new Error(`Failed to fetch job listing technologies: ${listingTechRes.error.message}`)
-  if (listingSkillsRes.error) throw new Error(`Failed to fetch job listing skills: ${listingSkillsRes.error.message}`)
   if (trendsRes.error) throw new Error(`Failed to fetch google trends data: ${trendsRes.error.message}`)
   if (prevDayRes.error) throw new Error(`Failed to fetch previous day rollup: ${prevDayRes.error.message}`)
 
-  const listings = (listingsRes.data ?? []) as ListingRow[]
   const listingById = new Map(listings.map((listing) => [listing.id, listing]))
   const listingIdsByTech = new Map<string, string[]>()
-  for (const row of listingTechRes.data ?? []) {
+  for (const row of listingTechnologies) {
     const bucket = listingIdsByTech.get(row.technology_id as string) ?? []
     bucket.push(row.job_listing_id as string)
     listingIdsByTech.set(row.technology_id as string, bucket)
@@ -382,13 +395,13 @@ export async function rebuildJobsIntelligenceRollups(
   const skillRowsMap = new Map<string, Record<string, unknown>>()
 
   const skillsByListingId = new Map<string, Array<{ skill_slug: string; skill_label: string }>>()
-  for (const row of listingSkillsRes.data ?? []) {
+  for (const row of listingSkills) {
     const bucket = skillsByListingId.get(row.job_listing_id as string) ?? []
     bucket.push({ skill_slug: row.skill_slug as string, skill_label: row.skill_label as string })
     skillsByListingId.set(row.job_listing_id as string, bucket)
   }
 
-  for (const row of listingTechRes.data ?? []) {
+  for (const row of listingTechnologies) {
     const listing = listingById.get(row.job_listing_id as string)
     if (!listing) continue
 
@@ -512,7 +525,7 @@ export async function rebuildJobsIntelligenceRollups(
     updated_at: row.updated_at,
   }))
 
-  const totalLinks = (listingTechRes.data ?? []).length || 1
+  const totalLinks = (listingTechnologies).length || 1
   const techActiveMap = new Map(marketRows.map((row) => [row.technology_id, row.active_jobs]))
   const skillRows = Array.from(skillRowsMap.values()).map((row) => ({
     date: row.date,

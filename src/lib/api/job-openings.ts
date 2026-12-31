@@ -11,6 +11,7 @@ import {
   type JobListingSource,
   type NormalizedJobListing,
 } from '@/lib/api/hasdata-jobs'
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 
 interface AggregatedListingsResult {
   listings: NormalizedJobListing[]
@@ -144,7 +145,7 @@ async function fetchJSearchListings(technologies: Technology[]): Promise<Normali
     technologies.map(async (technology) => {
       const query = buildQuery(technology)
       const url = `https://jsearch.p.rapidapi.com/search?query=${encodeURIComponent(query)}&num_pages=1`
-      const response = await fetch(url, {
+      const response = await fetchWithTimeout(url, {
         headers: {
           'X-RapidAPI-Key': apiKey,
           'X-RapidAPI-Host': 'jsearch.p.rapidapi.com',
@@ -185,7 +186,7 @@ async function fetchAdzunaListings(technologies: Technology[], marketCount: numb
     technologies.flatMap((technology) =>
       markets.map(async (market) => {
         const url = `https://api.adzuna.com/v1/api/jobs/${market.adzunaCountry}/search/1?app_id=${appId}&app_key=${apiKey}&what=${encodeURIComponent(buildQuery(technology))}&results_per_page=12&content-type=application/json`
-        const response = await fetch(url)
+        const response = await fetchWithTimeout(url)
         if (!response.ok) throw new Error(`Adzuna error ${response.status}`)
         const payload = (await response.json()) as Record<string, unknown>
         return asArray<Record<string, unknown>>(payload.results).map((job) => {
@@ -216,7 +217,7 @@ async function fetchAdzunaListings(technologies: Technology[], marketCount: numb
 }
 
 async function fetchArbeitnowListings(technologies: Technology[]): Promise<NormalizedJobListing[]> {
-  const response = await fetch('https://www.arbeitnow.com/api/job-board-api')
+  const response = await fetchWithTimeout('https://www.arbeitnow.com/api/job-board-api')
   if (!response.ok) throw new Error(`Arbeitnow error ${response.status}`)
   const payload = (await response.json()) as Record<string, unknown>
   return asArray<Record<string, unknown>>(payload.data).map((job) =>
